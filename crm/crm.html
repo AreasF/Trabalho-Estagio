@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ARS Studio CRM</title>
+  <style>
+    :root{ --bg:#0f1724; --card:#0b1220; --accent:#06b6d4; --muted:#94a3b8 }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial; background:linear-gradient(180deg,#071024 0%,#07172a 100%); color:#e6eef8}
+    header{display:flex;align-items:center;gap:16px;padding:18px 24px;border-bottom:1px solid rgba(255,255,255,0.03)}
+    header h1{font-size:18px;margin:0}
+    header .controls{margin-left:auto;display:flex;gap:8px;align-items:center}
+    input[type=text].search{padding:8px 12px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:inherit}
+    button{background:var(--accent);border:0;padding:8px 12px;border-radius:8px;color:#032;cursor:pointer;font-weight:600}
+
+    main{padding:18px;min-height:80vh}
+    .board{display:flex;gap:16px;align-items:flex-start;overflow:auto;padding-bottom:24px}
+    .column{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(0,0,0,0.02));width:300px;min-width:240px;border-radius:12px;padding:12px}
+    .col-header{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+    .col-title{font-weight:700}
+    .card{background:var(--card);padding:10px;border-radius:10px;margin-bottom:8px;cursor:grab;border:1px solid rgba(255,255,255,0.02)}
+    .card.dragging{opacity:0.6}
+    .add-card{display:flex;gap:8px;margin-top:6px}
+    textarea.card-input{width:100%;resize:vertical;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit}
+    .small{font-size:12px;color:var(--muted)}
+    .trash{background:transparent;border:0;color:#ff7b7b;font-weight:700;cursor:pointer}
+
+    @media (max-width:700px){.board{padding-bottom:80px}.column{min-width:220px}}
+
+    
+    .board::-webkit-scrollbar{height:10px}
+    .board::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.03);border-radius:10px}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>ARS Studio CRM</h1>
+    <div class="controls">
+      <input class="buscar" id="search" type="text" placeholder="Buscar cards, clientes, tags..." />
+      <button id="addColumnBtn">+ Coluna</button>
+      <button id="clearBtn" title="clearBtn">Limpar</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="board" id="board" aria-label="quadro principal"></section>
+  </main>
+
+  <script>
+
+    // armazenamento local
+    const STORAGE_KEY = 'ARSCRM';
+    let boardData = null; // carregamento
+
+    const boardEl = document.getElementById('board');
+    const addColumnBtn = document.getElementById('addColumnBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const searchInput = document.getElementById('search');
+
+    const uid = ()=> Math.random().toString(36).slice(2,9);
+
+    function save(){
+      // salva no localStorage
+      try{
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(boardData));
+      }catch(e){
+        console.warn('Falha ao salvar, armazenamento local pode estar cheio: ', e);
+      }
+    }
+
+    function load(){
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if(raw){
+        try{ boardData = JSON.parse(raw); return; }
+        catch(e){ console.warn('Erro ao parsear dados salvos, resetando', e); }
+      }
+      boardData = {
+        columns: [
+          { id: uid(), title: 'Abertura', cards: []},
+          { id: uid(), title: 'Negociação', cards: [] },
+          { id: uid(), title: 'Fechado', cards: [] }
+        ]
+      };
+      save();
+    }
+
+    function render(filterText = ''){
+      boardEl.innerHTML='';
+
+      for(const col of boardData.columns){
+        const colEl = document.createElement('div');
+        colEl.className='column';
+        colEl.dataset.colId = col.id;
+
+        // header
+        const h = document.createElement('div'); h.className='col-header';
+        const title = document.createElement('div'); title.className='col-title'; title.contentEditable=true; title.innerText = col.title;
+        title.addEventListener('blur', ()=>{ col.title = title.innerText.trim() || 'Sem título'; save(); render(searchInput.value); });
+
+        const del = document.createElement('button'); del.className='trash'; del.innerText='✕';
+        del.title = 'Remover coluna';
+        del.addEventListener('click', ()=>{ if(confirm('Remover coluna"'+col.title+'"?')){ boardData.columns = boardData.columns.filter(c=>c.id !== col.id); save(); render(searchInput.value); } });
+
+        h.appendChild(title); h.appendChild(del);
+        colEl.appendChild(h);
+
+        // cards
+        const cardZone = document.createElement('div'); cardZone.className='card-zone';
+        cardZone.addEventListener('dragover', e => { e.preventDefault(); });
+        cardZone.addEventListener('drop', e => {
+          e.preventDefault();
+          const cardId = e.dataTransfer.getData('text/plain');
+          if(!cardId) return;
+          moveCardToColumn(cardId, col.id);
+        });
+
+        for(const card of col.cards){
+          const text = (card.title + ' ' + (card.desc||'') + ' ' + (card.tags||[]).join(' ')).toLowerCase();
+          if(filterText && !text.includes(filterText.toLowerCase())) continue;
+
+          const c = document.createElement('div'); c.className='card'; c.draggable=true; c.dataset.cardId = card.id;
+          c.addEventListener('dragstart', e=>{ e.dataTransfer.setData('text/plain', card.id); c.classList.add('dragging'); });
+          c.addEventListener('dragend', e=>{ c.classList.remove('dragging'); });
+
+          const t = document.createElement('div'); t.className='card-title'; t.contentEditable=true; t.innerText = card.title;
+          t.addEventListener('blur', ()=>{ card.title = t.innerText.trim(); save(); render(searchInput.value); });
+
+          const d = document.createElement('div'); d.className='card-desc small'; d.contentEditable=true; d.innerText = card.desc || '';
+          d.addEventListener('blur', ()=>{ card.desc = d.innerText.trim(); save(); });
+
+          const tagWrap = document.createElement('div'); tagWrap.className='small';
+          tagWrap.innerText = (card.tags && card.tags.length) ? ('Tags: ' + card.tags.join(', ')) : '';
+
+          // remover abas
+          const rem = document.createElement('button'); rem.className='trash'; rem.innerText='Apagar'; rem.addEventListener('click', ()=>{ if(confirm('Remover card "'+card.title+'"?')){ col.cards = col.cards.filter(x=>x.id !== card.id); save(); render(searchInput.value); } });
+
+          c.appendChild(t); c.appendChild(d); c.appendChild(tagWrap); c.appendChild(rem);
+          cardZone.appendChild(c);
+        }
+
+        colEl.appendChild(cardZone);
+
+        // adicionar abas
+        const addWrap = document.createElement('div'); addWrap.className='add-card';
+        const ta = document.createElement('textarea'); ta.className='card-input'; ta.rows=2; ta.placeholder='Nova tarefa / cliente...';
+        const addBtn = document.createElement('button'); addBtn.innerText='+'; addBtn.title='Adicionar card';
+        addBtn.addEventListener('click', ()=>{
+          const text = ta.value.trim();
+          if(!text) return;
+          col.cards.push({ id: uid(), title: text, desc:'', tags:[] });
+          ta.value=''; save(); render(searchInput.value);
+        });
+        addWrap.appendChild(ta); addWrap.appendChild(addBtn);
+        colEl.appendChild(addWrap);
+
+        boardEl.appendChild(colEl);
+      }
+
+      // colunas para organizaçao do usuarioi
+      if(boardData.columns.length === 0){
+        boardData.columns.push({id:uid(), title:'Nova', cards:[]}); save(); render();
+      }
+    }
+
+    function moveCardToColumn(cardId, targetColId){
+      let found = null; let fromCol = null;
+      for(const col of boardData.columns){
+        const idx = col.cards.findIndex(c=>c.id===cardId);
+        if(idx>-1){ found = col.cards.splice(idx,1)[0]; fromCol = col; break; }
+      }
+      if(!found) return; 
+      const toCol = boardData.columns.find(c=>c.id===targetColId);
+      if(!toCol) return; 
+      toCol.cards.push(found);
+      save(); render(searchInput.value);
+    }
+
+    // UI 
+    addColumnBtn.addEventListener('click', ()=>{
+      const title = prompt('Nome da nova coluna:') || 'Sem título';
+      boardData.columns.push({id:uid(), title, cards:[]}); save(); render(searchInput.value);
+    });
+
+    clearBtn.addEventListener('click', ()=>{
+      if(confirm('Deseja realmente limpar todo o quadro? Esta ação não pode ser desfeita.')){
+        localStorage.removeItem(STORAGE_KEY); load(); render();
+      }
+    });
+
+    searchInput.addEventListener('input', ()=>{ render(searchInput.value); });
+
+    load(); render();
+
+    // tecla S vai salvar manualmente
+    document.addEventListener('keydown', e=>{
+      if(e.key.toLowerCase() === 's' && (e.ctrlKey || e.metaKey)){
+        e.preventDefault(); save(); alert('Salvo!');
+      }
+    });
+
+  </script>
+</body>
+</html>
